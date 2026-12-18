@@ -36,7 +36,7 @@ manifest format is in [CAPABILITY_MANIFEST_V0_1.md](CAPABILITY_MANIFEST_V0_1.md)
 | Fixture-only read adapter and redacted fixture audit | `scripts/read_only_adapter.py`, `scripts/adapter_fixture_audit.py` | None |
 | Review-token prototypes | `scripts/review_tokens.py`, `scripts/review_authorization.py` | None; test HMAC only |
 | Catalog CLI and snapshot comparison | `scripts/list_manifest_catalog.py`, `scripts/compare_manifest_catalogs.py` | None |
-| Offline Home Assistant/NAS fixture report | `scripts/readonly_fixture_report.py` (test: `scripts/test_readonly_fixture_report.py`) | None; local JSON fixtures only, reports `live_verified: false` |
+| Offline Home Assistant/NAS fixture report | `scripts/readonly_fixture_report.py` (test: `tests/test_readonly_fixture_report.py`) | None; local JSON fixtures only, reports `live_verified: false` |
 
 **None of the parts above** connects to ModelRig, resolves secrets or calls
 external APIs. This statement covers the catalog only. The v0.50.0 runtime in
