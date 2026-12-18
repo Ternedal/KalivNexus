@@ -3,7 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from readonly_fixture_report import build_report, summarize_fixture
+from scripts.readonly_fixture_report import build_report, summarize_fixture
 
 
 class FixtureReportTests(unittest.TestCase):
