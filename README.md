@@ -23,7 +23,10 @@ KalivNexus is **not**:
 
 - an active broker: MCP `tools/call` is disabled, and approval of an entry
   does not make it executable;
-- integrated with ModelRig: no ModelRig client or tool-schema export exists;
+- integrated with ModelRig: no ModelRig client or tool-schema export exists.
+  An offline, read-only capability snapshot can be exported and verified
+  ([CAPABILITY_SNAPSHOT.md](docs/CAPABILITY_SNAPSHOT.md)), but nothing in
+  ModelRig reads it yet;
 - a gateway to LAN or Home Assistant devices: local home capabilities stay in
   ModelRig (option A in
   [PROPOSAL_LOCAL_HOME_CAPABILITIES.md](docs/PROPOSAL_LOCAL_HOME_CAPABILITIES.md));
@@ -269,6 +272,7 @@ original v0.50.0 archive; the expected differences are listed in
 - [OFFLINE_MANIFEST_CATALOG.md](docs/OFFLINE_MANIFEST_CATALOG.md) — offline manifest catalog prototype
 - [PROPOSAL_LOCAL_HOME_CAPABILITIES.md](docs/PROPOSAL_LOCAL_HOME_CAPABILITIES.md) — local home capabilities (decided: option A)
 - [PROPOSAL_CAPABILITY_SNAPSHOT.md](docs/PROPOSAL_CAPABILITY_SNAPSHOT.md) — offering Nexus-approved capabilities to Kaliv without execution (proposal, X-A05)
+- [CAPABILITY_SNAPSHOT.md](docs/CAPABILITY_SNAPSHOT.md) — offline read-only capability snapshot export and verification (X-A05a)
 - [COMPLETE_BASELINE_IMPORT.md](docs/COMPLETE_BASELINE_IMPORT.md) — v0.50.0 baseline import and declared divergences
 - [BASELINE_IMPORT.md](docs/BASELINE_IMPORT.md) — historical bootstrap notes
 - [CHANGELOG.md](CHANGELOG.md) — version history up to v0.50.0
