@@ -2,8 +2,8 @@
 
 Status: **implemented in KalivNexus, offline only.** Nothing in ModelRig reads
 a snapshot yet (that is slice X-A05b). Design and decisions:
-`PROPOSAL_CAPABILITY_SNAPSHOT.md` (KalivNexus #56; Anders chose option A on
-2026-12-19, see ModelRig #2541).
+[PROPOSAL_CAPABILITY_SNAPSHOT.md](PROPOSAL_CAPABILITY_SNAPSHOT.md) (KalivNexus
+#56; Anders chose option A on 2026-12-19, see ModelRig #2541).
 
 A snapshot is a JSON file listing the capabilities in the persistent registry
 that are **not revoked** and whose **latest review of their current manifest**

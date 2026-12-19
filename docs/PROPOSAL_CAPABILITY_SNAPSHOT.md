@@ -1,7 +1,12 @@
 # Proposal: offering Nexus-approved capabilities to Kaliv without execution (X-A05)
 
-Date: 2026-12-19. **Status: proposal, not decided.** Nothing in this file is
-implemented. Tracking: ModelRig #2541 (slice X-A05, Experience track).
+Date: 2026-12-19. **Status: decided: option A (Anders, 2026-12-19; ModelRig
+#2541).** Transport in v0 is operator file import without signing, the catalog
+is shown in the Control Center only, and reviewer identity is kept but shown
+only there. X-A05a (Nexus export and verification) is implemented, see
+[CAPABILITY_SNAPSHOT.md](CAPABILITY_SNAPSHOT.md). X-A05b (ModelRig import) and
+everything else in this file is not. Tracking: ModelRig #2541 (slice X-A05,
+Experience track).
 
 ## The question
 
