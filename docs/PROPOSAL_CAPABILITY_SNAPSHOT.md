@@ -118,9 +118,21 @@ ensure_ascii=False)`, encoded as UTF-8. Further rules:
 
 - `capabilities` is sorted by `capability_id`.
 - A parser that meets a duplicate key refuses the file (no last-key-wins).
-- Numbers keep Python's `json` representation. The only non-integer in v0.1 is
-  `limits.max_cost_per_call_usd`; the importer re-serializes with the same
-  serializer (ModelRig's worker is Python) rather than trusting the stored text.
+- **Only finite numbers.** Python's default `allow_nan=True` would emit `NaN`,
+  `Infinity` and `-Infinity`, which are not JSON. The exporter serializes with
+  `allow_nan=False` and fails the whole export (naming the capability) if any
+  value is non-finite; the importer parses with a `parse_constant` that refuses
+  those tokens anywhere in the file. For finite values `allow_nan` changes no
+  output, so existing `manifest_sha256` values stay valid.
+- Non-integer numbers can occur in `limits.max_cost_per_call_usd` and anywhere
+  inside `input_schema` and `output_schema`. They keep Python's `json`
+  representation; the importer re-serializes with the same serializer
+  (ModelRig's worker is Python) rather than trusting the stored text.
+- **Determinism means serialization, not repeated export.** The same snapshot
+  object, including `source_id`, `generation` and `generated_at`, always gives
+  identical bytes and the same `snapshot_sha256`. Two exports are two snapshots:
+  each gets a new generation, and so a different `snapshot_sha256`, even when
+  the capability content is unchanged.
 
 **Selection rule (export):** a capability is included only if
 
@@ -131,18 +143,33 @@ ensure_ascii=False)`, encoded as UTF-8. Further rules:
 
 So a capability with no review, or only reviews of another manifest, is left
 out; a newer `rejected` excludes it; an older `rejected` followed by a newer
-`approved` for the same manifest does not. The exporter reads capabilities and
-reviews in **one SQLite read transaction**, so a concurrent revoke or review
-lands either wholly before or wholly after the snapshot.
+`approved` for the same manifest does not.
 
-**Generation:** Nexus stores `source_id` and the last issued `generation` in its
-registry database and increments the generation by one on every export.
+**Generation and consistent export.** Nexus stores `source_id` and the last
+issued `generation` in its registry database. One export is **one SQLite write
+transaction** (`BEGIN IMMEDIATE`) that increments the generation, reads
+`generated_at` once, and reads capabilities and reviews. Consequences:
+
+- Two concurrent exports cannot reserve the same generation: the second waits
+  for the first to commit and gets the next number.
+- A concurrent revoke or review lands wholly before or wholly after the snapshot.
+- If writing the file fails after the commit, that generation is simply unused.
+  Gaps are allowed: the importer requires a higher generation, not exactly +1.
 
 ## Import invariants (option A, ModelRig, later slice)
 
 Any failure refuses the **whole** snapshot; the previous catalog stays as it was.
 
-1. `format` is exactly `kaliv-nexus-capability-snapshot/v0`.
+1. `format` is exactly `kaliv-nexus-capability-snapshot/v0`, and the rollback
+   fields are present and valid:
+   - `source_id` is a string in canonical UUID form, lowercase, 8-4-4-4-12 hex
+     (`str(uuid.UUID(v)) == v`). `null`, an empty string, uppercase or braces are
+     refused.
+   - `generation` is a JSON integer ≥ 1. Booleans are refused explicitly (in
+     Python `True` is an `int`, so the check is `type(v) is int`), as are `0`,
+     negative numbers, `7.5`, `7.0` and the string `"7"`.
+   - `generated_at` is a UTC timestamp in exactly the form
+     `YYYY-MM-DDTHH:MM:SSZ` and a valid date and time.
 2. `execution` is present and is the string `"none"` exactly. `"NONE"`,
    `"execute"`, `null`, `false` and a missing field are refused.
 3. `snapshot_sha256` matches the canonical JSON without that field.
@@ -157,8 +184,16 @@ Any failure refuses the **whole** snapshot; the previous catalog stays as it was
 6. **Rollback:** ModelRig persists the highest accepted `generation` per
    `source_id`. A lower generation is refused. The same generation is accepted
    only with the same `snapshot_sha256` (an idempotent re-import); otherwise it
-   is refused. A new `source_id` is refused unless the operator first clears the
-   catalog with an explicit action, which is logged.
+   is refused. A new `source_id` is refused unless the operator first runs an
+   explicit, logged reset. The reset clears the catalog and the active source but
+   **keeps the high-water marks of every former source**, so returning later to a
+   former source still requires a generation above its stored mark.
+7. **Atomic commit:** the catalog, the active `source_id`, its `generation` and
+   `snapshot_sha256`, and the per-source high-water marks are stored as **one
+   durable state** that changes in one step (one SQLite transaction, or one file
+   written to a temporary name, fsynced, then renamed over the old one). A crash
+   or failure at any point leaves either the complete old state or the complete
+   new state, never a new catalog with an old counter or the reverse.
 
 **What the importer can check, and what it must take on trust from the exporter:**
 
@@ -193,24 +228,37 @@ automatic fetching of external resources (icons, URLs, hosts).
 
 | Slice | Repository | Content | Needs |
 |---|---|---|---|
-| X-A05a | KalivNexus | `export_capability_snapshot.py` and `verify_capability_snapshot.py`, offline; source ID and generation counter in the registry database | decision on option A |
-| X-A05b | ModelRig | read-only import and Control Center display, invariants 1–6, isolation invariant | X-A05a, a free ModelRig slot, Anders' decision on where it is shown |
+| X-A05a | KalivNexus | `export_capability_snapshot.py` and `verify_capability_snapshot.py`, offline; source ID and generation counter in the registry database, reserved atomically per export | decision on option A |
+| X-A05b | ModelRig | read-only import and Control Center display, invariants 1–7, isolation invariant | X-A05a, a free ModelRig slot, Anders' decision on where it is shown |
 | X-A05c… | ModelRig | per capability: a normal tool PR under the existing tool rules | a concrete capability Anders wants, its own review |
 
 **Required negative tests.**
 X-A05a (export): revoked capability; no review; only a review of another
 manifest; newest review `rejected`; older `rejected` then newer `approved`
-(included); revoke during export (consistent result); generation increases by
-exactly one; output is byte-identical for the same database state.
-X-A05b (import), one test per invariant: wrong `format`; each refused `execution`
-value; tampered `snapshot_sha256`; tampered manifest with a stale and with a
-recomputed `manifest_sha256`; `capability_id` ≠ `manifest.capability_id`;
-duplicate and unsorted IDs; duplicate JSON key; `lifecycle_status` ≠ `disabled`;
-`decision` ≠ `approved`; review bound to another manifest; manifest failing
-v0.1; lower generation; same generation with another hash; new `source_id`
-without a reset. Plus: a failed import leaves the previous catalog unchanged,
-nothing from the catalog reaches `ToolGate` or any model input, and manifest
-text containing HTML, Markdown links or URLs is rendered inert.
+(included); revoke during export (consistent result); two concurrent exports get
+two different generations; two sequential exports of unchanged content get
+different generations and different `snapshot_sha256`; serializing the same
+snapshot object twice gives identical bytes; a manifest with a non-finite number
+fails the export; existing `manifest_sha256` values are unchanged by
+`allow_nan=False`.
+X-A05b (import), one test per invariant: wrong `format`; each invalid
+`source_id` (missing, `null`, empty, non-UUID, uppercase), `generation` (missing,
+`true`, `0`, `-1`, `7.5`, `7.0`, `"7"`) and `generated_at` (missing, no `Z`,
+offset form, invalid date); each refused `execution` value; tampered
+`snapshot_sha256`; tampered manifest with a stale and with a recomputed
+`manifest_sha256`; `capability_id` ≠ `manifest.capability_id`; duplicate and
+unsorted IDs; duplicate JSON key; `NaN` and `Infinity` tokens; `lifecycle_status`
+≠ `disabled`; `decision` ≠ `approved`; review bound to another manifest;
+manifest failing v0.1; lower generation; same generation with another hash; new
+`source_id` without a reset; a former source returning at or below its kept
+high-water mark. Atomicity: a failure injected between each write step of an
+import leaves the complete old state; the high-water mark survives a restart.
+Plus: a failed import leaves the previous catalog unchanged, nothing from the
+catalog reaches `ToolGate` or any model input, and manifest text containing
+HTML, Markdown links or URLs is rendered inert.
+X-A05b positive tests: first import; idempotent re-import of the same snapshot
+(no change, no error); import of a higher generation; a gap in generations;
+switching source after an explicit reset.
 
 ## Decisions for Anders
 
