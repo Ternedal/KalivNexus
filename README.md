@@ -268,6 +268,7 @@ original v0.50.0 archive; the expected differences are listed in
 - [SCHEMA_VALIDATION_PLAN.md](docs/SCHEMA_VALIDATION_PLAN.md) — schema validation cases
 - [OFFLINE_MANIFEST_CATALOG.md](docs/OFFLINE_MANIFEST_CATALOG.md) — offline manifest catalog prototype
 - [PROPOSAL_LOCAL_HOME_CAPABILITIES.md](docs/PROPOSAL_LOCAL_HOME_CAPABILITIES.md) — local home capabilities (decided: option A)
+- [PROPOSAL_CAPABILITY_SNAPSHOT.md](docs/PROPOSAL_CAPABILITY_SNAPSHOT.md) — offering Nexus-approved capabilities to Kaliv without execution (proposal, X-A05)
 - [COMPLETE_BASELINE_IMPORT.md](docs/COMPLETE_BASELINE_IMPORT.md) — v0.50.0 baseline import and declared divergences
 - [BASELINE_IMPORT.md](docs/BASELINE_IMPORT.md) — historical bootstrap notes
 - [CHANGELOG.md](CHANGELOG.md) — version history up to v0.50.0
