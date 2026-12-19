@@ -25,6 +25,7 @@ from scripts.validate_manifest import validate_manifest
 
 FORMAT = "kaliv-nexus-capability-snapshot/v0"
 REGISTRY = "persistent_registry"
+MAX_BUSY_TIMEOUT = 60.0
 
 _TOP_KEYS = {
     "format", "source_id", "generation", "generated_at", "execution",
@@ -95,8 +96,15 @@ def _select_entries(db: sqlite3.Connection) -> list[dict[str, Any]]:
         review = _latest_review(db, capability_id, stored_sha256)
         if review is None or review[2] != "approved":
             continue
-        manifest = json.loads(manifest_json)
         # Fail closed on inconsistent registry state rather than export it.
+        # The same strict parser as verify: a duplicate key must not be
+        # silently normalised to its last value.
+        try:
+            manifest = _strict_loads(manifest_json)
+        except (SnapshotError, json.JSONDecodeError) as exc:
+            raise SnapshotError(f"Stored manifest is not strict JSON: {capability_id}") from exc
+        if not isinstance(manifest, dict):
+            raise SnapshotError(f"Stored manifest is not an object: {capability_id}")
         if _sha256(manifest) != stored_sha256:
             raise SnapshotError(f"Stored manifest hash mismatch: {capability_id}")
         if manifest.get("capability_id") != capability_id:
@@ -139,6 +147,9 @@ def export_snapshot(
     """
     if not isinstance(nexus_commit, str) or not _COMMIT.fullmatch(nexus_commit):
         raise SnapshotError("nexus_commit must be a full lowercase 40-hex commit SHA")
+    # NaN fails every comparison and inf is above the bound, so the range check also refuses them.
+    if type(busy_timeout) not in (int, float) or not 0 <= busy_timeout <= MAX_BUSY_TIMEOUT:
+        raise SnapshotError(f"busy_timeout must be a finite number of seconds in [0, {MAX_BUSY_TIMEOUT}]")
     connection = sqlite3.connect(database, timeout=busy_timeout, isolation_level=None)
     try:
         try:
@@ -188,6 +199,13 @@ def _refuse_duplicates(pairs):
             raise SnapshotError(f"Duplicate JSON key: {key}")
         result[key] = value
     return result
+
+
+def _strict_loads(text: str) -> Any:
+    """Parse JSON refusing duplicate keys and non-finite numbers (tokens and overflow)."""
+    value = json.loads(text, object_pairs_hook=_refuse_duplicates, parse_constant=_refuse_constant)
+    _check_finite(value)
+    return value
 
 
 def _check_finite(value: Any) -> None:
@@ -274,10 +292,9 @@ def verify_snapshot(data: bytes) -> dict[str, Any]:
     except UnicodeDecodeError as exc:
         raise SnapshotError("Snapshot is not UTF-8") from exc
     try:
-        snapshot = json.loads(text, object_pairs_hook=_refuse_duplicates, parse_constant=_refuse_constant)
+        snapshot = _strict_loads(text)
     except json.JSONDecodeError as exc:
         raise SnapshotError("Snapshot is not valid JSON") from exc
-    _check_finite(snapshot)
     _exact_keys(snapshot, _TOP_KEYS, "snapshot")
     # Invariant 1: format and rollback fields.
     if snapshot["format"] != FORMAT:

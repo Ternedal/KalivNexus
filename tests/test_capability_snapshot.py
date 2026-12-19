@@ -210,8 +210,8 @@ class GenerationAndDeterminismTests(Base):
                         with closing(sqlite3.connect(self.db, timeout=0.05)) as other, other:
                             other.execute("UPDATE capabilities SET status='revoked' WHERE capability_id='weather.zz.read'")
                         attempts.append("written")
-                    except sqlite3.OperationalError:
-                        attempts.append("blocked")
+                    except sqlite3.OperationalError as exc:
+                        attempts.append("blocked" if "locked" in str(exc) else f"other: {exc}")
                 t = threading.Thread(target=writer)
                 t.start()
                 t.join()
@@ -224,6 +224,37 @@ class GenerationAndDeterminismTests(Base):
         self.registry.revoke("weather.zz.read", "now it lands, after the snapshot")
         self.assertEqual(self.ids(self.export()), ["weather.current.read"])
 
+    def test_the_write_lock_is_taken_before_any_write(self):
+        # Proves BEGIN IMMEDIATE itself, not the later generation UPDATE: the
+        # probe runs right after BEGIN, before the export writes anything.
+        self.export()  # the snapshot_source table exists from now on
+        attempts = []
+        original = cs._ensure_source_table
+
+        def probe_then_ensure(db):
+            def writer():
+                try:
+                    with closing(sqlite3.connect(self.db, timeout=0.05)) as other, other:
+                        other.execute("UPDATE snapshot_source SET generation=generation+100")
+                    attempts.append("written")
+                except sqlite3.OperationalError as exc:
+                    attempts.append("blocked" if "locked" in str(exc) else f"other: {exc}")
+            t = threading.Thread(target=writer)
+            t.start()
+            t.join()
+            return original(db)
+
+        with mock.patch.object(cs, "_ensure_source_table", probe_then_ensure):
+            self.assertEqual(self.export()["generation"], 2)
+        self.assertEqual(attempts, ["blocked"])
+
+    def test_invalid_busy_timeout_is_refused_without_using_a_generation(self):
+        for bad in (-1, float("nan"), float("inf"), 61, "5", None, True):
+            with self.subTest(bad=bad), self.assertRaisesRegex(SnapshotError, "busy_timeout"):
+                self.export(busy_timeout=bad)
+        self.assertIsNone(self.generation_in_db())
+        self.assertEqual(self.export(busy_timeout=0)["generation"], 1)
+
     def test_failed_export_rolls_back_its_generation(self):
         self.approve()
         self.export()
@@ -235,6 +266,28 @@ class GenerationAndDeterminismTests(Base):
 
 
 class FiniteNumberTests(Base):
+    def test_stored_manifest_with_a_duplicate_key_fails_the_export(self):
+        # The stored hash matches the last-key-wins reading, so only strict
+        # parsing can catch it (review P2.1).
+        self.approve()
+        self.export()
+        with closing(sqlite3.connect(self.db)) as db, db:
+            stored = db.execute("SELECT manifest_json, manifest_sha256 FROM capabilities").fetchone()
+            ambiguous = '{"display_name":"Hidden first value",' + stored[0][1:]
+            self.assertEqual(cs._sha256(json.loads(ambiguous)), stored[1])
+            db.execute("UPDATE capabilities SET manifest_json=?", (ambiguous,))
+        with self.assertRaisesRegex(SnapshotError, "not strict JSON"):
+            self.export()
+        self.assertEqual(self.generation_in_db(), 1)
+
+    def test_stored_overflow_number_fails_the_export(self):
+        self.approve()
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute("""UPDATE capabilities SET manifest_json=replace(manifest_json, '"max_cost_per_call_usd":0', '"max_cost_per_call_usd":1e400')""")
+        with self.assertRaisesRegex(SnapshotError, "not strict JSON"):
+            self.export()
+        self.assertIsNone(self.generation_in_db())
+
     def test_existing_manifest_hashes_are_unchanged_by_allow_nan_false(self):
         limits = dict(EXAMPLE["limits"], max_cost_per_call_usd=0.25)
         schema = {"type": "object", "properties": {"t": {"type": "number", "minimum": 0.5, "maximum": -0.0}}}
@@ -421,6 +474,18 @@ class VerifyTests(Base):
             with self.subTest(token=token), self.assertRaisesRegex(SnapshotError, "Non-finite"):
                 verify_snapshot(data.replace(target, b'"generation":' + token))
 
+    def test_non_finite_numbers_deep_in_the_manifest_schemas(self):
+        for field in ("input_schema", "output_schema"):
+            s = self.fresh()
+            entry = s["capabilities"][0]
+            entry["manifest"][field]["properties"]["deep"] = {"type": "number", "maximum": 424242.5}
+            entry["manifest_sha256"] = entry["review"]["manifest_sha256"] = cs._sha256(entry["manifest"])
+            data = as_bytes(rehash(s))
+            verify_snapshot(data)  # the finite version is valid
+            for token in (b"1e400", b"-1e400", b"NaN", b"Infinity", b"-Infinity"):
+                with self.subTest(field=field, token=token), self.assertRaisesRegex(SnapshotError, "Non-finite"):
+                    verify_snapshot(data.replace(b"424242.5", token))
+
     def test_not_bytes_not_utf8_not_json_not_object(self):
         for bad, message in ((serialize(self.valid).decode(), "bytes"), (b"\xff\xfe", "UTF-8"),
                              (b"{", "valid JSON"), (b"[]", "exactly the keys")):
@@ -463,6 +528,14 @@ class CliTests(Base):
         code, _, _ = self.run_cli(export_main, ["--database", missing, "--nexus-commit", COMMIT, "--output", str(Path(self.tmp.name) / "s.json")])
         self.assertEqual(code, 1)
         self.assertFalse(Path(missing).exists())
+
+    def test_export_cli_refuses_an_invalid_busy_timeout(self):
+        for bad in ("nan", "-1", "1e9"):
+            with self.subTest(bad=bad):
+                code, _, stderr = self.run_cli(export_main, ["--database", self.db, "--nexus-commit", COMMIT,
+                                                             "--output", str(Path(self.tmp.name) / f"s{bad}.json"), "--busy-timeout", bad])
+                self.assertEqual(code, 1)
+                self.assertIn("busy_timeout", stderr)
 
     def test_verify_refuses_a_tampered_file(self):
         self.approve()
