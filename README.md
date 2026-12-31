@@ -36,6 +36,15 @@ Imported links are leads, not working integrations. The Markdown parser is
 heuristic and can include navigation or non-API links. Status `approved` is a
 manual registry state, not a security certification.
 
+## Checking what Kaliv could discover
+
+[The offline export](https://github.com/Ternedal/KalivNexus/pull/57)
+includes only capabilities that have not been revoked and whose current
+manifest passed its latest review. Follow the [export and verification steps](docs/CAPABILITY_SNAPSHOT.md)
+to inspect a registry without contacting a provider. The snapshot records
+`execution: "none"`. Verifying the file does not register tools in ModelRig.
+Keep this distinction when assessing [Kaliv's task handover work](https://github.com/Ternedal/ModelRig/issues/2264#issuecomment-8235593237).
+
 ## Status
 
 | Item | State |
